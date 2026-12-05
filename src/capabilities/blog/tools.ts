@@ -14,11 +14,14 @@ export interface BlogOptions {
 }
 
 const maximumResponseBytes = 1_048_576;
+const defaultArticlesPath = "/api/v1/mcp/articles";
 const restContract = [
   "Thin REST adapter for the blog MCP HTTP API (/api/v1/mcp/articles).",
   "baseUrl must be an absolute HTTP(S) URL without credentials, query or fragment.",
   "articlesPath defaults to /api/v1/mcp/articles.",
-  "Routes append articlesPath to baseUrl's existing pathname.",
+  "Routes append a collection path to baseUrl's existing pathname.",
+  "blog.categories and blog.tags use the sibling paths of articlesPath, replacing its last segment with categories or tags.",
+  "blog.search maps q to keyword and forwards optional categoryId and tagId filters.",
   "requireAuth defaults to true; only BLOG_API_TOKEN (MCP service token) is sent as Bearer.",
   "HTTP 200 responses with envelope code != 0 are treated as tool failures.",
   "Redirects and automatic retries are disabled.",
@@ -45,8 +48,13 @@ const tagSlugs = z
   .max(20)
   .describe("Blog tag slugs.");
 
+const collectionNames = ["articles", "categories", "tags"] as const;
+type CollectionName = (typeof collectionNames)[number];
+type CollectionPaths = Record<CollectionName, string>;
+
 interface ApiRequest {
   method: "GET" | "POST" | "PATCH";
+  collection?: CollectionName;
   suffix?: string;
   query?: Record<string, string>;
   body?: Record<string, unknown>;
@@ -63,10 +71,16 @@ function isSafePathname(pathname: string): boolean {
   );
 }
 
+function siblingPath(articlesPath: string, sibling: CollectionName): string {
+  const segments = articlesPath.split("/");
+  segments[segments.length - 1] = sibling;
+  return segments.join("/");
+}
+
 function resolveOptions(options: BlogOptions) {
   try {
     const { baseUrl, token } = options;
-    const articlesPath = options.articlesPath ?? "/api/v1/mcp/articles";
+    const configuredArticlesPath = options.articlesPath ?? defaultArticlesPath;
     const timeoutMs = options.timeoutMs ?? 10_000;
     if (!baseUrl || /[\s\\]/.test(baseUrl)) throw new Error();
     const parts = /^(https?):\/\/([^/?#]+)(\/[^?#]*)?$/i.exec(baseUrl);
@@ -76,14 +90,22 @@ function resolveOptions(options: BlogOptions) {
     }
     const parsedBase = new URL(baseUrl);
     if (parsedBase.username || parsedBase.password || !parsedBase.hostname) throw new Error();
-    if (articlesPath.length < 2 || !isSafePathname(articlesPath)) throw new Error();
+    if (!isSafePathname(configuredArticlesPath)) throw new Error();
+    const articlesPath = configuredArticlesPath.replace(/\/+$/, "");
+    if (articlesPath.length < 2) throw new Error();
+    const paths: CollectionPaths = {
+      articles: articlesPath,
+      categories: siblingPath(articlesPath, "categories"),
+      tags: siblingPath(articlesPath, "tags"),
+    };
+    for (const pathname of Object.values(paths)) {
+      if (pathname.length < 2 || !isSafePathname(pathname)) throw new Error();
+    }
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) throw new Error();
     if ((options.requireAuth ?? true) && !token) throw new Error();
     if (token && (token.length > 8_192 || /[^\x21-\x7e]/.test(token))) throw new Error();
-    const url = new URL(
-      `${parsedBase.origin}${basePath.replace(/\/$/, "")}${articlesPath.replace(/\/$/, "")}`,
-    );
-    return { url, token, timeoutMs, fetchImpl: options.fetchImpl ?? fetch };
+    const origin = `${parsedBase.origin}${basePath.replace(/\/$/, "")}`;
+    return { origin, paths, token, timeoutMs, fetchImpl: options.fetchImpl ?? fetch };
   } catch {
     throw new GatewayError("MCP_SERVER_UNAVAILABLE", "Blog API configuration is unavailable", 503);
   }
@@ -157,8 +179,10 @@ async function requestApi(
   if (request.write && !actor) {
     throw new GatewayError("AUTHORIZATION_DENIED", "Blog writes require a gateway actor", 403);
   }
-  config.url.pathname += request.suffix ?? "";
-  if (request.query) config.url.search = new URLSearchParams(request.query).toString();
+  const target = new URL(
+    `${config.origin}${config.paths[request.collection ?? "articles"]}${request.suffix ?? ""}`,
+  );
+  if (request.query) target.search = new URLSearchParams(request.query).toString();
   const timeoutController = new AbortController();
   const timer = setTimeout(() => timeoutController.abort(), config.timeoutMs);
   timer.unref();
@@ -167,7 +191,7 @@ async function requestApi(
   try {
     if (requestSignal.aborted) throw cancelled();
     try {
-      response = await config.fetchImpl(config.url, {
+      response = await config.fetchImpl(target, {
         method: request.method,
         headers: {
           accept: "application/json",
@@ -212,12 +236,26 @@ function compactBody(body: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(body).filter(([, value]) => value !== undefined));
 }
 
+function compactQuery(query: Record<string, string | undefined>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined),
+  );
+}
+
+const optionalCategoryId = z
+  .number()
+  .int()
+  .positive()
+  .optional()
+  .describe("Filter by blog category id.");
+const optionalTagId = z.number().int().positive().optional().describe("Filter by blog tag id.");
+
 export function createBlogTools(options: BlogOptions): CapabilityTool[] {
   const config = { ...options };
   return [
     defineTool({
       name: "blog.search",
-      description: `Search articles with GET articlesPath?keyword=...&page=...&pageSize=.... ${restContract}`,
+      description: `Search articles with GET articlesPath?keyword=...&page=...&pageSize=...&categoryId=...&tagId=.... ${restContract}`,
       inputSchema: z
         .object({
           q: z
@@ -228,16 +266,25 @@ export function createBlogTools(options: BlogOptions): CapabilityTool[] {
             .describe("Search query mapped to upstream keyword; empty lists articles."),
           page: z.number().int().min(1).max(1_000_000).default(1),
           pageSize: z.number().int().min(1).max(100).default(20),
+          categoryId: optionalCategoryId,
+          tagId: optionalTagId,
         })
         .strict(),
       capabilityLevel: "L0",
       requiredScopes: ["blog:read"],
-      execute: ({ q, page, pageSize }, signal) =>
+      execute: ({ q, page, pageSize, categoryId, tagId }, signal) =>
         requestApi(
           config,
           {
             method: "GET",
-            query: { keyword: q, q, page: String(page), pageSize: String(pageSize) },
+            query: compactQuery({
+              keyword: q,
+              q,
+              page: String(page),
+              pageSize: String(pageSize),
+              categoryId: categoryId === undefined ? undefined : String(categoryId),
+              tagId: tagId === undefined ? undefined : String(tagId),
+            }),
           },
           signal,
         ),
@@ -249,6 +296,24 @@ export function createBlogTools(options: BlogOptions): CapabilityTool[] {
       capabilityLevel: "L0",
       requiredScopes: ["blog:read"],
       execute: ({ id }, signal) => requestApi(config, { method: "GET", suffix: `/${id}` }, signal),
+    }),
+    defineTool({
+      name: "blog.categories",
+      description: `List blog categories with GET <sibling of articlesPath>: .../categories. ${restContract}`,
+      inputSchema: z.object({}).strict(),
+      capabilityLevel: "L0",
+      requiredScopes: ["blog:read"],
+      execute: (_input, signal) =>
+        requestApi(config, { method: "GET", collection: "categories" }, signal),
+    }),
+    defineTool({
+      name: "blog.tags",
+      description: `List blog tags with GET <sibling of articlesPath>: .../tags. ${restContract}`,
+      inputSchema: z.object({}).strict(),
+      capabilityLevel: "L0",
+      requiredScopes: ["blog:read"],
+      execute: (_input, signal) =>
+        requestApi(config, { method: "GET", collection: "tags" }, signal),
     }),
     defineTool({
       name: "blog.create",
@@ -284,13 +349,10 @@ export function createBlogTools(options: BlogOptions): CapabilityTool[] {
     }),
     defineTool({
       name: "blog.update",
-      description: `Patch an article with PATCH articlesPath/:id. Partial fields are merged server-side. ${restContract}`,
+      description: `Patch an article with PATCH articlesPath/:idOrSlug. Partial fields are merged server-side. ${restContract}`,
       inputSchema: z
         .object({
-          id: z
-            .string()
-            .regex(/^[0-9]+$/)
-            .describe("Numeric article id."),
+          id: articleRef,
           title: z.string().trim().min(1).max(200).optional(),
           content: z
             .string()
@@ -326,15 +388,8 @@ export function createBlogTools(options: BlogOptions): CapabilityTool[] {
     }),
     defineTool({
       name: "blog.publish",
-      description: `Publish an article with POST articlesPath/:id/publish. ${restContract}`,
-      inputSchema: z
-        .object({
-          id: z
-            .string()
-            .regex(/^[0-9]+$/)
-            .describe("Numeric article id."),
-        })
-        .strict(),
+      description: `Publish an article with POST articlesPath/:idOrSlug/publish. ${restContract}`,
+      inputSchema: z.object({ id: articleRef }).strict(),
       capabilityLevel: "L2",
       requiredScopes: ["blog:write"],
       idempotent: false,

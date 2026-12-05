@@ -24,16 +24,17 @@ Blog MCP 是博客 Go 服务 `/api/v1/mcp` 的薄适配器。业务校验、分�
 
 | Tool | HTTP | 说明 |
 |---|---|---|
-| `blog.search` | `GET .../articles?keyword=&q=&page=&pageSize=` | `q` 会映射为 `keyword`（并双写兼容） |
+| `blog.search` | `GET .../articles?keyword=&q=&page=&pageSize=&categoryId=&tagId=` | `q` 会映射为 `keyword`（并双写兼容）；`categoryId`、`tagId` 可选过滤 |
 | `blog.get` | `GET .../articles/:idOrSlug` | 数字按 id，否则按 slug（含草稿） |
+| `blog.categories` | `GET .../categories` | 只读列表，路径由 `BLOG_ARTICLES_PATH` 推导 |
+| `blog.tags` | `GET .../tags` | 只读列表，路径由 `BLOG_ARTICLES_PATH` 推导 |
 | `blog.create` | `POST .../articles` | 见下方 body |
-| `blog.update` | `PATCH .../articles/:id` | 局部字段，服务端合并 |
-| `blog.publish` | `POST .../articles/:id/publish` | 无请求体 |
+| `blog.update` | `PATCH .../articles/:idOrSlug` | 局部字段，服务端合并 |
+| `blog.publish` | `POST .../articles/:idOrSlug/publish` | 无请求体 |
 
-辅助（由博客直接提供，当前 Gateway 未封装工具）：
+`blog.categories` 与 `blog.tags` 使用 `BLOG_ARTICLES_PATH` 的兄弟路径：把最后一段改为 `categories` 或 `tags`。默认为 `/api/v1/mcp/articles`，因此推导出 `/api/v1/mcp/categories` 与 `/api/v1/mcp/tags`；自定义父路径同样适用，推导结果仍经过路径分段校验。
 
-- `GET /api/v1/mcp/categories`
-- `GET /api/v1/mcp/tags`
+`blog.update` 与 `blog.publish` 接受数字 id 或 slug。博客侧 `PATCH /articles/:idOrSlug` 与 `POST /articles/:idOrSlug/publish` 的 slug 解析正在单独修复；在该修复合入前，传 slug 会被博客以业务码 `40000` 拒绝，Gateway 只会返回脱敏后的 `TOOL_EXECUTION_FAILED`。
 
 ## Create body
 
@@ -56,7 +57,7 @@ Blog MCP 是博客 Go 服务 `/api/v1/mcp` 的薄适配器。业务校验、分�
 
 ## Update body
 
-至少提供一个字段。支持 `title` / `content` / `slug` / `summary` / `cover` / `categoryId` / `categorySlug` / `tagIds` / `tagSlugs` / `clearTags` / `status`。`id` 必须为数字字符串。
+至少提供一个字段。支持 `title` / `content` / `slug` / `summary` / `cover` / `categoryId` / `categorySlug` / `tagIds` / `tagSlugs` / `clearTags` / `status`。`id` 可以为数字 id 或 1–128 位 ASCII 字母、数字、下划线、连字符组成的 slug。
 
 ## 响应
 

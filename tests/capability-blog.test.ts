@@ -22,6 +22,7 @@ const toolCalls = [
     name: "blog.search",
     args: { q: "Go & Node/中文?draft=#", page: 2, pageSize: 7 },
     method: "GET",
+    collection: "articles",
     suffix: "",
     body: undefined,
   },
@@ -29,7 +30,24 @@ const toolCalls = [
     name: "blog.get",
     args: { id: articleSlug },
     method: "GET",
+    collection: "articles",
     suffix: `/${articleSlug}`,
+    body: undefined,
+  },
+  {
+    name: "blog.categories",
+    args: {},
+    method: "GET",
+    collection: "categories",
+    suffix: "",
+    body: undefined,
+  },
+  {
+    name: "blog.tags",
+    args: {},
+    method: "GET",
+    collection: "tags",
+    suffix: "",
     body: undefined,
   },
   {
@@ -42,6 +60,7 @@ const toolCalls = [
       tagIds: [1, 2],
     },
     method: "POST",
+    collection: "articles",
     suffix: "",
     body: {
       title: "New article",
@@ -61,6 +80,7 @@ const toolCalls = [
       clearTags: true,
     },
     method: "PATCH",
+    collection: "articles",
     suffix: `/${articleId}`,
     body: {
       title: "Updated",
@@ -73,10 +93,16 @@ const toolCalls = [
     name: "blog.publish",
     args: { id: articleId },
     method: "POST",
+    collection: "articles",
     suffix: `/${articleId}/publish`,
     body: undefined,
   },
 ] as const;
+
+const slugWrites: Array<[string, Record<string, unknown>]> = [
+  ["blog.update", { id: articleSlug, title: "Updated" }],
+  ["blog.publish", { id: articleSlug }],
+];
 
 interface ReceivedRequest {
   method: string | undefined;
@@ -153,7 +179,7 @@ async function expectFailure(result: Promise<unknown>, code: ErrorCode, status: 
 }
 
 describe("Blog MCP HTTP adapter", () => {
-  it("discovers all five tools without API configuration", () => {
+  it("discovers all seven tools without API configuration", () => {
     const discovered = createBlogTools({});
     expect(
       discovered.map(({ name, capabilityLevel, requiredScopes, idempotent }) => ({
@@ -170,6 +196,18 @@ describe("Blog MCP HTTP adapter", () => {
         idempotent: true,
       },
       { name: "blog.get", capabilityLevel: "L0", requiredScopes: ["blog:read"], idempotent: true },
+      {
+        name: "blog.categories",
+        capabilityLevel: "L0",
+        requiredScopes: ["blog:read"],
+        idempotent: true,
+      },
+      {
+        name: "blog.tags",
+        capabilityLevel: "L0",
+        requiredScopes: ["blog:read"],
+        idempotent: true,
+      },
       {
         name: "blog.create",
         capabilityLevel: "L1",
@@ -208,7 +246,7 @@ describe("Blog MCP HTTP adapter", () => {
 
   it.each(toolCalls)(
     "maps $name to the configured HTTP method, path, token and body",
-    async ({ name, args, method, suffix, body }) => {
+    async ({ name, args, method, collection, suffix, body }) => {
       await expect(
         execute(name, args, { baseUrl: `${baseUrl}/go-service/`, articlesPath: "/v2/articles/" }),
       ).resolves.toEqual(apiData);
@@ -217,7 +255,7 @@ describe("Blog MCP HTTP adapter", () => {
       expect(received).toBeDefined();
       if (!received) throw new Error("Request was not received");
       const url = new URL(received.url, baseUrl);
-      expect(url.pathname).toBe(`/go-service/v2/articles${suffix}`);
+      expect(url.pathname).toBe(`/go-service/v2/${collection}${suffix}`);
       expect(received.method).toBe(method);
       expect(received.headers.authorization).toBe(`Bearer ${apiToken}`);
       expect(received.headers["x-gateway-actor"]).toBe("author");
@@ -244,6 +282,68 @@ describe("Blog MCP HTTP adapter", () => {
       "/api/v1/mcp/articles?keyword=&q=&page=1&pageSize=20",
     ]);
   });
+
+  it("forwards categoryId and tagId search filters", async () => {
+    await execute("blog.search", { q: "go", categoryId: 31, tagId: 7 });
+    const url = new URL(requests[0]?.url ?? "", baseUrl);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      keyword: "go",
+      q: "go",
+      page: "1",
+      pageSize: "20",
+      categoryId: "31",
+      tagId: "7",
+    });
+  });
+
+  it.each([
+    ["blog.categories", "categories"],
+    ["blog.tags", "tags"],
+  ])("derives the %s path from the articles path", async (name, segment) => {
+    await execute(name, {}, { articlesPath: "/api/v1/mcp/articles/" });
+    expect(requests.map(({ url, method }) => ({ url, method }))).toEqual([
+      { url: `/api/v1/mcp/${segment}`, method: "GET" },
+    ]);
+  });
+
+  it.each(["blog.categories", "blog.tags"])(
+    "maps %s upstream failures without leaking details",
+    async (name) => {
+      respond = (response) => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ code: 40400, message: privateDetails, data: {} }));
+      };
+      await expectFailure(execute(name, {}), "TOOL_EXECUTION_FAILED", 502);
+
+      respond = (response) => {
+        response.writeHead(503, { "content-type": "application/json" });
+        response.end(JSON.stringify({ message: privateDetails }));
+      };
+      await expectFailure(execute(name, {}), "TOOL_EXECUTION_FAILED", 502);
+    },
+  );
+
+  it.each(slugWrites)("accepts an article slug for %s", async (name, args) => {
+    await expect(execute(name, args)).resolves.toEqual(apiData);
+    const received = requests[0];
+    expect(received?.method).toBe(name === "blog.update" ? "PATCH" : "POST");
+    expect(received?.url).toBe(
+      name === "blog.update"
+        ? `/api/v1/mcp/articles/${articleSlug}`
+        : `/api/v1/mcp/articles/${articleSlug}/publish`,
+    );
+  });
+
+  it.each(slugWrites)(
+    "keeps a slug %s business failure clean until the blog resolves slugs",
+    async (name, args) => {
+      respond = (response) => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ code: 40000, message: privateDetails, data: {} }));
+      };
+      await expectFailure(execute(name, args), "TOOL_EXECUTION_FAILED", 502);
+    },
+  );
 
   it("requires categoryId or categorySlug on create", async () => {
     await expect(
@@ -323,9 +423,13 @@ describe("Blog MCP HTTP adapter", () => {
       ["blog.create", { title: "Title", content: "body" }],
       ["blog.create", { title: "", content: "body", categoryId: 1 }],
       ["blog.update", { id: articleId }],
-      ["blog.update", { id: articleSlug, title: "Valid" }],
-      ["blog.publish", { id: articleSlug }],
+      ["blog.update", { id: "bad/slug", title: "Valid" }],
+      ["blog.publish", { id: "" }],
       ["blog.publish", { id: articleId, token: "inbound" }],
+      ["blog.search", { sort: "desc" }],
+      ["blog.search", { categorySlug: "tech-insight" }],
+      ["blog.search", { categoryId: 0 }],
+      ["blog.categories", { page: 1 }],
     ];
     for (const [name, args] of cases) {
       await expect(execute(name, args)).rejects.toBeInstanceOf(ZodError);
