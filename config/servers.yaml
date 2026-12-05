@@ -126,6 +126,16 @@ servers:
         capabilityLevel: L0
         requiredScopes: [blog:read]
         idempotent: true
+      blog.categories:
+        publicName: blog_categories
+        capabilityLevel: L0
+        requiredScopes: [blog:read]
+        idempotent: true
+      blog.tags:
+        publicName: blog_tags
+        capabilityLevel: L0
+        requiredScopes: [blog:read]
+        idempotent: true
       blog.create:
         publicName: blog_create
         capabilityLevel: L1

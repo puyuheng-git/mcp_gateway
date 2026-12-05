@@ -33,7 +33,7 @@ pnpm build
 pnpm smoke
 ```
 
-默认使用 viewer Token，列出当前授权的工具并调用 `server.info`。完整配置下 viewer 可发现 11 个只读工具；operator/admin 可发现全部 17 个工具。工具可以被发现不代表外部业务系统已配置：未配置的仓库、容器、GitHub 或博客调用会安全失败。
+默认使用 viewer Token，列出当前授权的工具并调用 `server.info`。完整配置下 viewer 可发现 13 个只读工具；operator/admin 可发现全部 19 个工具。工具可以被发现不代表外部业务系统已配置：未配置的仓库、容器、GitHub 或博客调用会安全失败。
 
 开发模式使用 `pnpm dev`、`pnpm mcp:dev`、`pnpm mcp:blog`、`pnpm mcp:infra`。每个进程仍需独立终端；以 `Ctrl+C` 退出。
 
@@ -77,11 +77,13 @@ pnpm smoke
 | `docker.ps` | `{}`；只返回白名单容器 | L0 | `docker:read` |
 | `docker.logs` | `container`, `tail?=100`，上限 1000 | L0 | `docker:read` |
 | `docker.restart` | `container`；固定 10 秒停止等待 | L2 | `docker:write` |
-| `blog.search` | `q?=""`, `page?=1`, `pageSize?=20`，上限 100 | L0 | `blog:read` |
+| `blog.search` | `q?=""`, `page?=1`, `pageSize?=20`, `categoryId?`, `tagId?`，上限 100 | L0 | `blog:read` |
 | `blog.get` | `id` | L0 | `blog:read` |
+| `blog.categories` | `{}`；由文章路径推导 `/categories` | L0 | `blog:read` |
+| `blog.tags` | `{}`；由文章路径推导 `/tags` | L0 | `blog:read` |
 | `blog.create` | `title`, `content`, `slug?`, `tags?` | L1 | `blog:write` |
-| `blog.update` | `id`，以及至少一个 `title/content/slug/tags` | L1 | `blog:write` |
-| `blog.publish` | `id` | L2 | `blog:write` |
+| `blog.update` | `id`（id 或 slug），以及至少一个 `title/content/slug/tags` | L1 | `blog:write` |
+| `blog.publish` | `id`（id 或 slug） | L2 | `blog:write` |
 
 角色必须同时满足风险上限和全部 requiredScopes：
 
@@ -111,7 +113,7 @@ pnpm smoke
 | `INFRA_DISK_PATH` | `server.disk` 检查的固定路径；默认当前目录 |
 | `BLOG_API_URL` | 现有 Go 博客 HTTP API 根地址 |
 | `BLOG_API_TOKEN` / `BLOG_API_TOKEN_FILE` | 独立的博客 API Bearer Token |
-| `BLOG_ARTICLES_PATH` | 文章集合路径，默认 `/api/articles` |
+| `BLOG_ARTICLES_PATH` | 文章集合路径，默认 `/api/v1/mcp/articles`；分类/标签路径取同一父路径 |
 | `BLOG_REQUIRE_AUTH` | 默认 `true`；仅明确无认证的测试 API 可设 `false` |
 
 Git 远端、分支、凭据与工作目录由运维预配置，工具不能指定任意命令、路径或远端。只为可信仓库开放写权限。容器中的系统信息来自该进程看到的 OS/文件系统，不等同于宿主机的完整监控或容器配额指标。

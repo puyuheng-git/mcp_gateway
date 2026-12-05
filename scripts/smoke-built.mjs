@@ -59,10 +59,10 @@ try {
   const checks = [];
   for (const legacy of [false, true]) {
     for (const [role, expected] of [
-      ["viewer", 11],
-      ["developer", 15],
-      ["operator", 17],
-      ["admin", 17],
+      ["viewer", 13],
+      ["developer", 17],
+      ["operator", 19],
+      ["admin", 19],
     ]) {
       const client = new Client(
         { name: "built-smoke", version: "1.0.0" },
@@ -80,12 +80,12 @@ try {
         );
         const { tools } = await client.listTools();
         assert.equal(tools.length, expected);
-        const result = await client.callTool({ name: "server.info", arguments: {} });
+        const result = await client.callTool({ name: "server_info", arguments: {} });
         assert.notEqual(result.isError, true);
         assert.equal(result.structuredContent.result.platform, process.platform);
         if (role === "viewer") {
           const denial = await client.callTool({
-            name: "docker.restart",
+            name: "docker_restart",
             arguments: { container: "not-configured" },
           });
           assert.equal(denial._meta["gateway/error"].code, "AUTHORIZATION_DENIED");
