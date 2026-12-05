@@ -188,7 +188,7 @@ async function expectFailure(result: Promise<unknown>, code: ErrorCode, status: 
 }
 
 describe("Blog MCP HTTP adapter", () => {
-  it("discovers all eight tools without API configuration", () => {
+  it("discovers all nine tools without API configuration", () => {
     const discovered = createBlogTools({});
     expect(
       discovered.map(({ name, capabilityLevel, requiredScopes, idempotent }) => ({
@@ -218,6 +218,12 @@ describe("Blog MCP HTTP adapter", () => {
         idempotent: true,
       },
       {
+        name: "blog.viewer",
+        capabilityLevel: "L0",
+        requiredScopes: ["blog:read"],
+        idempotent: true,
+      },
+      {
         name: "blog.create",
         capabilityLevel: "L1",
         requiredScopes: ["blog:write"],
@@ -242,6 +248,45 @@ describe("Blog MCP HTTP adapter", () => {
         idempotent: false,
       },
     ]);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("reports the moderate visibility lens without contacting the blog", async () => {
+    const result = await gatewayCallActor.run({ id: "moderator", moderate: true }, () =>
+      tool("blog.viewer").execute({}, new AbortController().signal),
+    );
+    expect(result).toMatchObject({
+      actor: "moderator",
+      moderate: true,
+      articleVisibility: "all-statuses",
+    });
+    expect((result as { note: string }).note).toContain("every status");
+    expect(JSON.stringify(result)).not.toContain(apiToken);
+    expect(JSON.stringify(result)).not.toContain(privateDetails);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("reports the published-and-own lens for a normal actor", async () => {
+    const result = await execute("blog.viewer", {});
+    expect(result).toMatchObject({
+      actor: "author",
+      moderate: false,
+      articleVisibility: "published-and-own",
+    });
+    expect((result as { note: string }).note).toContain("plus the caller's own drafts");
+    expect(JSON.stringify(result)).not.toContain(apiToken);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("falls back to published-only without throwing when no actor is in scope", async () => {
+    const result = await tool("blog.viewer").execute({}, new AbortController().signal);
+    expect(result).toMatchObject({
+      actor: null,
+      moderate: false,
+      articleVisibility: "published-only",
+    });
+    expect((result as { note: string }).note).toContain("no calling identity");
+    expect(JSON.stringify(result)).not.toContain(apiToken);
     expect(requests).toHaveLength(0);
   });
 

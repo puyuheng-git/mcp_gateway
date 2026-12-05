@@ -28,6 +28,7 @@ Blog MCP 是博客 Go 服务 `/api/v1/mcp` 的薄适配器。业务校验、分�
 | `blog.get` | `GET .../articles/:idOrSlug` | 数字按 id，否则按 slug（含草稿） |
 | `blog.categories` | `GET .../categories` | 只读列表，路径由 `BLOG_ARTICLES_PATH` 推导 |
 | `blog.tags` | `GET .../tags` | 只读列表，路径由 `BLOG_ARTICLES_PATH` 推导 |
+| `blog.viewer` | 无 HTTP | 读取调用者可见性镜头，不发出任何请求 |
 | `blog.create` | `POST .../articles` | 见下方 body |
 | `blog.update` | `PATCH .../articles/:idOrSlug` | 局部字段，服务端合并 |
 | `blog.publish` | `POST .../articles/:idOrSlug/publish` | 无请求体；返回文章对象 |
@@ -35,9 +36,13 @@ Blog MCP 是博客 Go 服务 `/api/v1/mcp` 的薄适配器。业务校验、分�
 
 `blog.categories` 与 `blog.tags` 使用 `BLOG_ARTICLES_PATH` 的兄弟路径：把最后一段改为 `categories` 或 `tags`。默认为 `/api/v1/mcp/articles`，因此推导出 `/api/v1/mcp/categories` 与 `/api/v1/mcp/tags`；自定义父路径同样适用，推导结果仍经过路径分段校验。
 
+`blog.viewer` 不访问博客，也不发任何请求；它只读取 Gateway 的调用上下文，返回 `{ "actor": <身份 id 或 null>, "moderate": <boolean>, "articleVisibility": "all-statuses" | "published-and-own" | "published-only", "note": "..." }`。`moderate=true` 时列表镜头是所有状态，非 moderate 时是已发布加自己的草稿；无调用者时回退为 `published-only`，不报错。
+
 `blog.update`、`blog.publish` 与 `blog.unpublish` 接受数字 id 或 slug（均为 1–128 位 ASCII 字母、数字、下划线、连字符），解析规则与 `blog.get` 相同。博客侧 slug 解析、`unpublish` 路由及本轮响应变化随 `fix-mcp-articles-api` 分支提供；在该分支合入并部署前，传 slug 的写操作仍会被博客以业务码 `40000` 拒绝，Gateway 只返回脱敏后的 `TOOL_EXECUTION_FAILED`，`unpublish` 路由尚不存在。
 
 ## 列表过滤与排序
+
+`blog.search` 的列表总量是身份相关的：持 `blog:moderate` 的调用者看到全部状态的文章，`total` 覆盖所有草稿与已发布文章；普通调用者看到“已发布文章 + 自己未发布的草稿”，`total` 也只统计这两部分，其他人的草稿不计入。响应本身不带镜头标识，调用方若需要区分，先调用 `blog.viewer`：`moderate=true` 对应 `articleVisibility=all-statuses`，`moderate=false` 对应 `published-and-own`。
 
 `blog.search` 可选 `publishFrom` / `publishTo`，按 `published_at` 做闭区间过滤；未发布文章（`published_at` 为空）不参与过滤。Gateway 只接受带显式时区偏移的 RFC3339，例如 `2026-02-01T00:00:00+08:00` 或 `2026-02-01T00:00:00Z`；格式不合法会在发出 HTTP 请求前被拒绝。博客侧还接受 `YYYY-MM-DD HH:mm:ss` 与 `YYYY-MM-DD`，但 Gateway 不转发这两种更宽松的形式。
 
@@ -46,6 +51,8 @@ Blog MCP 是博客 Go 服务 `/api/v1/mcp` 的薄适配器。业务校验、分�
 ## 分类与标签
 
 `blog.categories` 与 `blog.tags` 原样透传上游 JSON，不重排、不过滤，也不改写 `articleCount`。刚 seed 的标签 `articleCount` 可能为 `0`，Gateway 与调用方都不应以它过滤或排序。
+
+`blog.categories` 返回的分类不区分 `status`：草稿、停用的分类也会出现在列表里。调用方若只要可见分类，必须自行按 `status === 1` 过滤；Gateway 不做这层过滤。
 
 ## Create body
 

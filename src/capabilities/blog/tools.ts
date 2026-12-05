@@ -353,6 +353,34 @@ export function createBlogTools(options: BlogOptions): CapabilityTool[] {
         requestApi(config, { method: "GET", collection: "tags" }, signal),
     }),
     defineTool({
+      name: "blog.viewer",
+      description:
+        "Describe the calling identity's blog visibility lens: the actor id, whether it holds blog:moderate, and whether blog.search covers every status or only published articles plus the caller's own drafts. Reads the gateway call context only and makes no HTTP request.",
+      inputSchema: z.object({}).strict(),
+      capabilityLevel: "L0",
+      requiredScopes: ["blog:read"],
+      idempotent: true,
+      execute: async () => {
+        const actor = gatewayCallActor.getStore();
+        const moderate = actor?.moderate === true;
+        const articleVisibility = moderate
+          ? "all-statuses"
+          : actor
+            ? "published-and-own"
+            : "published-only";
+        return {
+          actor: actor?.id ?? null,
+          moderate,
+          articleVisibility,
+          note: moderate
+            ? "blog.search returns articles in every status because the caller holds blog:moderate."
+            : actor
+              ? "blog.search returns published articles plus the caller's own drafts; other drafts stay hidden."
+              : "blog.search returns published articles only because no calling identity is in scope.",
+        };
+      },
+    }),
+    defineTool({
       name: "blog.create",
       description: `Create an article with POST articlesPath. Provide categoryId or categorySlug. ${restContract}`,
       inputSchema: z
