@@ -114,6 +114,7 @@ Nginx 的日志只记录方法、路径、状态、流量与耗时，不记录 A
 | `AUTHORIZATION_DENIED` | 角色风险上限、全部 requiredScopes、仓库或容器白名单 |
 | `POLICY_DENIED` | L3 默认关闭；Docker 容器是否配置 |
 | `TOOL_NOT_FOUND` | 工具是否有本地策略、名称映射是否正确、上游健康/发现是否成功 |
+| `NOT_FOUND` | 业务对象不存在；Blog 的 `40400`（文章 id/slug 不存在，或调用者无权读取的草稿） |
 | `INVALID_ARGUMENT` | 参数类型/额外字段、分页游标、Content-Type 和 1 MiB 请求限制 |
 | `MCP_SERVER_UNAVAILABLE` | 上游地址/独立 Token、可执行文件、业务 API 配置、网络可达性 |
 | `TOOL_EXECUTION_FAILED` | 上游业务失败已脱敏；在业务服务侧按时间/requestId 排查，避免把凭据打印到日志 |
