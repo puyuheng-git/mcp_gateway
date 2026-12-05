@@ -81,7 +81,7 @@ Blog MCP 是博客 Go 服务 `/api/v1/mcp` 的薄适配器。业务校验、分�
 | `40400` | `NOT_FOUND` | 404 | 按 id 或 slug 找不到文章，或调用者无权读取的草稿 |
 | 其他非零 | `TOOL_EXECUTION_FAILED` | 502 | 其余业务失败，包含尚不支持的请求 |
 
-这些错误码会穿过 Gateway 到达客户端（`_meta["gateway/error"].code`）：`NOT_FOUND`、`INVALID_ARGUMENT`、`AUTHORIZATION_DENIED`、`RATE_LIMITED` 保留原错误码与上表状态，message 由 Gateway 重新生成为通用文案，博客返回的 message 不会出现。其余能力侧失败（例如 `MCP_SERVER_UNAVAILABLE`）仍收敛为 `TOOL_EXECUTION_FAILED` / 502。
+这些错误码会穿过 Gateway 到达 MCP 客户端：`NOT_FOUND`、`INVALID_ARGUMENT`、`AUTHORIZATION_DENIED`、`RATE_LIMITED` 在 `tools/call` 的 `_meta["gateway/error"].code` 中保留原错误码，message 由 Gateway 重新生成为通用文案，博客返回的 message 不会出现。`tools/call` 的工具失败是 MCP 错误结果，HTTP 状态仍为 200，客户端应按 `code` 判断；上表的 404/403/502 仅描述 Gateway 内部 `statusForCode` 映射，不是工具失败的响应状态。其余能力侧失败（例如 `MCP_SERVER_UNAVAILABLE`）仍收敛为 `TOOL_EXECUTION_FAILED`。
 
 文章响应为文章本体加 `url`：`create`、`get`、列表 `data.list[]` 的每一项、`update`、`publish` 与 `unpublish` 都带该字段。`url` 由博客的 `seo.siteURL` 拼成 `<site>/post/<slug>`，未配置时回退到本次请求的 Host；未发布文章的 `url` 暂时不可访问。`publish` 与 `unpublish` 从原先的空 `data` 改为返回完整文章对象，`unpublish` 对已是草稿的文章仍返回 `code = 0`。
 
