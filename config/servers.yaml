@@ -151,3 +151,8 @@ servers:
         capabilityLevel: L2
         requiredScopes: [blog:write]
         sideEffects: [article_published]
+      blog.unpublish:
+        publicName: blog_unpublish
+        capabilityLevel: L2
+        requiredScopes: [blog:write]
+        sideEffects: [article_unpublished]

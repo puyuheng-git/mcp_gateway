@@ -33,7 +33,7 @@ pnpm build
 pnpm smoke
 ```
 
-默认使用 viewer Token，列出当前授权的工具并调用 `server.info`。完整配置下 viewer 可发现 13 个只读工具；operator/admin 可发现全部 19 个工具。工具可以被发现不代表外部业务系统已配置：未配置的仓库、容器、GitHub 或博客调用会安全失败。
+默认使用 viewer Token，列出当前授权的工具并调用 `server.info`。完整配置下 viewer 可发现 13 个只读工具；operator/admin 可发现全部 20 个工具。工具可以被发现不代表外部业务系统已配置：未配置的仓库、容器、GitHub 或博客调用会安全失败。
 
 开发模式使用 `pnpm dev`、`pnpm mcp:dev`、`pnpm mcp:blog`、`pnpm mcp:infra`。每个进程仍需独立终端；以 `Ctrl+C` 退出。
 
@@ -77,13 +77,14 @@ pnpm smoke
 | `docker.ps` | `{}`；只返回白名单容器 | L0 | `docker:read` |
 | `docker.logs` | `container`, `tail?=100`，上限 1000 | L0 | `docker:read` |
 | `docker.restart` | `container`；固定 10 秒停止等待 | L2 | `docker:write` |
-| `blog.search` | `q?=""`, `page?=1`, `pageSize?=20`, `categoryId?`, `tagId?`，上限 100 | L0 | `blog:read` |
+| `blog.search` | `q?=""`, `page?=1`, `pageSize?=20`, `categoryId?`, `tagId?`, `publishFrom?`, `publishTo?`, `sort?`, `order?`，上限 100 | L0 | `blog:read` |
 | `blog.get` | `id` | L0 | `blog:read` |
 | `blog.categories` | `{}`；由文章路径推导 `/categories` | L0 | `blog:read` |
 | `blog.tags` | `{}`；由文章路径推导 `/tags` | L0 | `blog:read` |
 | `blog.create` | `title`, `content`, `slug?`, `tags?` | L1 | `blog:write` |
 | `blog.update` | `id`（id 或 slug），以及至少一个 `title/content/slug/tags` | L1 | `blog:write` |
-| `blog.publish` | `id`（id 或 slug） | L2 | `blog:write` |
+| `blog.publish` | `id`（id 或 slug），返回文章对象 | L2 | `blog:write` |
+| `blog.unpublish` | `id`（id 或 slug），幂等，返回文章对象 | L2 | `blog:write` |
 
 角色必须同时满足风险上限和全部 requiredScopes：
 
@@ -96,6 +97,10 @@ pnpm smoke
 | admin | L3 | 全部 Scope，含 `blog:moderate`；仍受生产策略限制 |
 
 `blog:write` 只能修改调用者自己创建的文章。`blog:moderate` 可以修改他人文章和尚未记录作者的旧文章，当前只有 admin 具备。已发布文章对 `blog:read` 可见；草稿只对作者和 `blog:moderate` 可见。每个写作者使用独立身份，例如 `roles: [blogger]`，`id` 会记成文章作者。
+
+`blog.search` 的 `publishFrom` / `publishTo` 只接受带时区偏移的 RFC3339，并在请求博客前拒绝非法格式；`sort` 取 `publishAt` / `viewCount`，`order` 取 `asc` / `desc`，省略时用博客默认值；只传 `order` 不传 `sort` 会在请求前被拒绝。Gateway 转发 `publishFrom` / `publishTo` / `sort` / `order`，不发送 `since` / `until` 别名。
+
+`blog.categories` 与 `blog.tags` 原样透传上游 JSON；刚 seed 的标签 `articleCount` 可能为 `0`，Gateway 与调用方都不应以它过滤或排序。
 
 `policy.allowProduction` 默认 `false`，admin 也不能执行 L3。v1 不提供生产部署工具或审批流程，不应仅为绕过策略开启此开关。
 

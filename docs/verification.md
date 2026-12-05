@@ -2,11 +2,13 @@
 
 验收日期：2026-09-07（Asia/Shanghai）。本记录区分代码与本地集成验证、部署配置校验及尚未完成的外部验收；不把配置校验或测试替身视为生产联调成功。
 
+2026-12-05 复跑：加入 `blog.unpublish` 后工具总数为 20，自动化测试 131 项；以下工具数与测试数已按本次复跑更新，其余结论与未完成项不变。
+
 ## 环境与结论
 
 - Windows，Node.js `v24.18.0`，pnpm `11.23.0`，Docker Compose `v5.4.0`。
 - 官方 MCP TypeScript SDK `2.0.0`；验证协议为 `2026-07-28` 和 `2025-11-25`。
-- v1 的认证、授权、工具/服务注册、路由代理、健康检查、审计及 Dev/Infra/Blog 共 19 个工具已实现，本地全量检查与构建产物冒烟通过。
+- v1 的认证、授权、工具/服务注册、路由代理、健康检查、审计及 Dev/Infra/Blog 共 20 个工具已实现，本地全量检查与构建产物冒烟通过。
 - Docker Engine 当前不可连接，尚未完成镜像构建、Nginx/容器运行、TLS 握手和真实外部业务 API 验收。
 - 本轮未覆盖或输出已有 `.env`、`secrets/`，未执行真实 GitHub 写入、博客发布或 Docker 重启。
 
@@ -17,7 +19,7 @@
 | 命令 | 本次结果 | 能证明的范围 |
 |---|---|---|
 | `pnpm format` | 通过，检查 55 个文件、格式化 2 个文件 | 现有 Biome 规则 |
-| `pnpm check` | 通过：类型检查、lint、13 个测试文件 / 111 项测试、生产构建 | 源码与本地自动化集成 |
+| `pnpm check` | 通过：类型检查、lint、13 个测试文件 / 131 项测试、生产构建 | 源码与本地自动化集成 |
 | `pnpm smoke:built` | 通过，8 组协议/角色检查，18 条审计事件 | 编译后 HTTP 模块、官方 SDK 和真实本地 HTTP 链路 |
 | `docker compose -f docker-compose.yml config --quiet` | 退出码 0 | 默认部署配置解析 |
 | `docker compose -f docker-compose.yml -f deploy/compose.tls.yml config --quiet` | 退出码 0 | TLS 覆盖配置合并 |
@@ -33,8 +35,8 @@
 |---|---:|---:|---|
 | viewer | 13 | 13 | 两个协议均通过 |
 | developer | 17 | 17 | 两个协议均通过 |
-| operator | 19 | 19 | 两个协议均通过 |
-| admin | 19 | 19 | 两个协议均通过 |
+| operator | 20 | 20 | 两个协议均通过 |
+| admin | 20 | 20 | 两个协议均通过 |
 
 另外验证了：
 

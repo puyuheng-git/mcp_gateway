@@ -61,8 +61,8 @@ try {
     for (const [role, expected] of [
       ["viewer", 13],
       ["developer", 17],
-      ["operator", 19],
-      ["admin", 19],
+      ["operator", 20],
+      ["admin", 20],
     ]) {
       const client = new Client(
         { name: "built-smoke", version: "1.0.0" },

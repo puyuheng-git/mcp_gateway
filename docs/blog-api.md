@@ -18,23 +18,34 @@ Blog MCP 是博客 Go 服务 `/api/v1/mcp` 的薄适配器。业务校验、分�
 | `X-Gateway-Actor` | Gateway 身份 id，`^[A-Za-z0-9_-]{1,64}$` |
 | `X-Gateway-Moderate` | 仅 `true` 表示具备 `blog:moderate` |
 
-创建时作者只取 `X-Gateway-Actor`，请求体里的作者字段无效。缺少调用者时写入返回业务码 `40100`。非作者且非 moderate 的更新或发布返回 `40300`。读取时，已发布文章对所有调用者可见；草稿只对作者和 moderate 可见，其他人得到 `40400`。没有作者的旧文章可以读（若已发布），只有 moderate 能改。
+创建时作者只取 `X-Gateway-Actor`，请求体里的作者字段无效。缺少调用者时写入返回业务码 `40100`。非作者且非 moderate 的更新、发布或下线返回 `40300`。读取时，已发布文章对所有调用者可见；草稿只对作者和 moderate 可见，其他人得到 `40400`。没有作者的旧文章可以读（若已发布），只有 moderate 能改。
 
 ## 路由映射
 
 | Tool | HTTP | 说明 |
 |---|---|---|
-| `blog.search` | `GET .../articles?keyword=&q=&page=&pageSize=&categoryId=&tagId=` | `q` 会映射为 `keyword`（并双写兼容）；`categoryId`、`tagId` 可选过滤 |
+| `blog.search` | `GET .../articles?keyword=&q=&page=&pageSize=&categoryId=&tagId=&publishFrom=&publishTo=&sort=&order=` | `q` 会映射为 `keyword`（并双写兼容）；过滤与排序见下 |
 | `blog.get` | `GET .../articles/:idOrSlug` | 数字按 id，否则按 slug（含草稿） |
 | `blog.categories` | `GET .../categories` | 只读列表，路径由 `BLOG_ARTICLES_PATH` 推导 |
 | `blog.tags` | `GET .../tags` | 只读列表，路径由 `BLOG_ARTICLES_PATH` 推导 |
 | `blog.create` | `POST .../articles` | 见下方 body |
 | `blog.update` | `PATCH .../articles/:idOrSlug` | 局部字段，服务端合并 |
-| `blog.publish` | `POST .../articles/:idOrSlug/publish` | 无请求体 |
+| `blog.publish` | `POST .../articles/:idOrSlug/publish` | 无请求体；返回文章对象 |
+| `blog.unpublish` | `POST .../articles/:idOrSlug/unpublish` | 无请求体；幂等；返回文章对象 |
 
 `blog.categories` 与 `blog.tags` 使用 `BLOG_ARTICLES_PATH` 的兄弟路径：把最后一段改为 `categories` 或 `tags`。默认为 `/api/v1/mcp/articles`，因此推导出 `/api/v1/mcp/categories` 与 `/api/v1/mcp/tags`；自定义父路径同样适用，推导结果仍经过路径分段校验。
 
-`blog.update` 与 `blog.publish` 接受数字 id 或 slug。博客侧 `PATCH /articles/:idOrSlug` 与 `POST /articles/:idOrSlug/publish` 的 slug 解析正在单独修复；在该修复合入前，传 slug 会被博客以业务码 `40000` 拒绝，Gateway 只会返回脱敏后的 `TOOL_EXECUTION_FAILED`。
+`blog.update`、`blog.publish` 与 `blog.unpublish` 接受数字 id 或 slug（均为 1–128 位 ASCII 字母、数字、下划线、连字符），解析规则与 `blog.get` 相同。博客侧 slug 解析、`unpublish` 路由及本轮响应变化随 `fix-mcp-articles-api` 分支提供；在该分支合入并部署前，传 slug 的写操作仍会被博客以业务码 `40000` 拒绝，Gateway 只返回脱敏后的 `TOOL_EXECUTION_FAILED`，`unpublish` 路由尚不存在。
+
+## 列表过滤与排序
+
+`blog.search` 可选 `publishFrom` / `publishTo`，按 `published_at` 做闭区间过滤；未发布文章（`published_at` 为空）不参与过滤。Gateway 只接受带显式时区偏移的 RFC3339，例如 `2026-02-01T00:00:00+08:00` 或 `2026-02-01T00:00:00Z`；格式不合法会在发出 HTTP 请求前被拒绝。博客侧还接受 `YYYY-MM-DD HH:mm:ss` 与 `YYYY-MM-DD`，但 Gateway 不转发这两种更宽松的形式。
+
+`sort` 取 `publishAt` 或 `viewCount`，`order` 取 `asc` 或 `desc`。两者都省略时由博客使用默认顺序（`desc`）；只传 `order` 不传 `sort` 会被 Gateway 在发出请求前拒绝，博客对该组合返回 `40000`。Gateway 只发送 `publishFrom` / `publishTo` / `sort` / `order`，不发送博客的同义别名 `since` / `until`。
+
+## 分类与标签
+
+`blog.categories` 与 `blog.tags` 原样透传上游 JSON，不重排、不过滤，也不改写 `articleCount`。刚 seed 的标签 `articleCount` 可能为 `0`，Gateway 与调用方都不应以它过滤或排序。
 
 ## Create body
 
@@ -62,6 +73,8 @@ Blog MCP 是博客 Go 服务 `/api/v1/mcp` 的薄适配器。业务校验、分�
 ## 响应
 
 业务信封 `{ "code", "message", "data" }`。HTTP 200 且 `code != 0` 时，适配器不回传上游 message。`40100` 映射为 `AUTHENTICATION_FAILED`，`40300` 映射为 `AUTHORIZATION_DENIED`，其余映射为 `TOOL_EXECUTION_FAILED`。
+
+文章响应为文章本体加 `url`：`create`、`get`、列表 `data.list[]` 的每一项、`update`、`publish` 与 `unpublish` 都带该字段。`url` 由博客的 `seo.siteURL` 拼成 `<site>/post/<slug>`，未配置时回退到本次请求的 Host；未发布文章的 `url` 暂时不可访问。`publish` 与 `unpublish` 从原先的空 `data` 改为返回完整文章对象，`unpublish` 对已是草稿的文章仍返回 `code = 0`。
 
 ## 接入清单
 
