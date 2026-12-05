@@ -18,7 +18,7 @@ Blog MCP 是博客 Go 服务 `/api/v1/mcp` 的薄适配器。业务校验、分�
 | `X-Gateway-Actor` | Gateway 身份 id，`^[A-Za-z0-9_-]{1,64}$` |
 | `X-Gateway-Moderate` | 仅 `true` 表示具备 `blog:moderate` |
 
-创建时作者只取 `X-Gateway-Actor`，请求体里的作者字段无效。缺少调用者时写入返回业务码 `40100`。非作者且非 moderate 的更新、发布或下线返回 `40300`。读取时，已发布文章对所有调用者可见；草稿只对作者和 moderate 可见，其他人得到 `40400`。没有作者的旧文章可以读（若已发布），只有 moderate 能改。
+创建时作者只取 `X-Gateway-Actor`，请求体里的作者字段无效。缺少调用者时写入返回业务码 `40100`。非作者且非 moderate 的更新、发布或下线返回 `40300`。读取时，已发布文章对所有调用者可见；草稿只对作者和 moderate 可见，其他人得到 `40400`。没有作者的旧文章可以读（若已发布）。`authorId` 为空的文章属于无主文章：博客服务允许任何持有 MCP 服务 Token 的调用者写入，Gateway 自身不做归属检查，`40300` 只来自博客。
 
 ## 路由映射
 
@@ -72,7 +72,14 @@ Blog MCP 是博客 Go 服务 `/api/v1/mcp` 的薄适配器。业务校验、分�
 
 ## 响应
 
-业务信封 `{ "code", "message", "data" }`。HTTP 200 且 `code != 0` 时，适配器不回传上游 message。`40100` 映射为 `AUTHENTICATION_FAILED`，`40300` 映射为 `AUTHORIZATION_DENIED`，其余映射为 `TOOL_EXECUTION_FAILED`。
+业务信封 `{ "code", "message", "data" }`。HTTP 200 且 `code != 0` 时，适配器不回传上游 message，只按下表映射：
+
+| 业务码 | Gateway 错误 | HTTP | 说明 |
+|---|---|---|---|
+| `40100` | `AUTHENTICATION_FAILED` | 401 | 缺少调用者 |
+| `40300` | `AUTHORIZATION_DENIED` | 403 | 非作者且非 moderate 的写入 |
+| `40400` | `NOT_FOUND` | 404 | 按 id 或 slug 找不到文章，或调用者无权读取的草稿 |
+| 其他非零 | `TOOL_EXECUTION_FAILED` | 502 | 其余业务失败，包含尚不支持的请求 |
 
 文章响应为文章本体加 `url`：`create`、`get`、列表 `data.list[]` 的每一项、`update`、`publish` 与 `unpublish` 都带该字段。`url` 由博客的 `seo.siteURL` 拼成 `<site>/post/<slug>`，未配置时回退到本次请求的 Host；未发布文章的 `url` 暂时不可访问。`publish` 与 `unpublish` 从原先的空 `data` 改为返回完整文章对象，`unpublish` 对已是草稿的文章仍返回 `code = 0`。
 

@@ -369,7 +369,7 @@ describe("Blog MCP HTTP adapter", () => {
     async (name) => {
       respond = (response) => {
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({ code: 40400, message: privateDetails, data: {} }));
+        response.end(JSON.stringify({ code: 40900, message: privateDetails, data: {} }));
       };
       await expectFailure(execute(name, {}), "TOOL_EXECUTION_FAILED", 502);
 
@@ -533,12 +533,25 @@ describe("Blog MCP HTTP adapter", () => {
     );
   });
 
-  it("treats envelope code != 0 as a tool failure without leaking details", async () => {
+  it("treats an unknown envelope code as a tool failure without leaking details", async () => {
+    respond = (response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ code: 40900, message: privateDetails, data: {} }));
+    };
+    await expectFailure(execute("blog.get", { id: articleSlug }), "TOOL_EXECUTION_FAILED", 502);
+  });
+
+  it.each([
+    ["blog.get", { id: articleSlug }],
+    ["blog.update", { id: articleId, title: "Updated" }],
+    ["blog.unpublish", { id: articleId }],
+    ["blog.publish", { id: articleId }],
+  ])("maps business code 40400 from %s to not found", async (name, args) => {
     respond = (response) => {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ code: 40400, message: privateDetails, data: {} }));
     };
-    await expectFailure(execute("blog.get", { id: articleSlug }), "TOOL_EXECUTION_FAILED", 502);
+    await expectFailure(execute(name, args), "NOT_FOUND", 404);
   });
 
   it.each([undefined, apiToken])(

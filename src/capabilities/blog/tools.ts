@@ -139,6 +139,9 @@ function assertBusinessOk(data: unknown): unknown {
         403,
       );
     }
+    if (code === 40400) {
+      throw new GatewayError("NOT_FOUND", "Blog article was not found", 404);
+    }
     throw new GatewayError("TOOL_EXECUTION_FAILED", "Blog API reported a business failure", 502);
   }
   return data;
