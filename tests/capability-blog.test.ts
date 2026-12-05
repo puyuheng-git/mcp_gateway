@@ -97,11 +97,20 @@ const toolCalls = [
     suffix: `/${articleId}/publish`,
     body: undefined,
   },
+  {
+    name: "blog.unpublish",
+    args: { id: articleId },
+    method: "POST",
+    collection: "articles",
+    suffix: `/${articleId}/unpublish`,
+    body: undefined,
+  },
 ] as const;
 
-const slugWrites: Array<[string, Record<string, unknown>]> = [
-  ["blog.update", { id: articleSlug, title: "Updated" }],
-  ["blog.publish", { id: articleSlug }],
+const slugWrites: Array<[string, Record<string, unknown>, string, string]> = [
+  ["blog.update", { id: articleSlug, title: "Updated" }, "PATCH", `/${articleSlug}`],
+  ["blog.publish", { id: articleSlug }, "POST", `/${articleSlug}/publish`],
+  ["blog.unpublish", { id: articleSlug }, "POST", `/${articleSlug}/unpublish`],
 ];
 
 interface ReceivedRequest {
@@ -179,7 +188,7 @@ async function expectFailure(result: Promise<unknown>, code: ErrorCode, status: 
 }
 
 describe("Blog MCP HTTP adapter", () => {
-  it("discovers all seven tools without API configuration", () => {
+  it("discovers all eight tools without API configuration", () => {
     const discovered = createBlogTools({});
     expect(
       discovered.map(({ name, capabilityLevel, requiredScopes, idempotent }) => ({
@@ -222,6 +231,12 @@ describe("Blog MCP HTTP adapter", () => {
       },
       {
         name: "blog.publish",
+        capabilityLevel: "L2",
+        requiredScopes: ["blog:write"],
+        idempotent: false,
+      },
+      {
+        name: "blog.unpublish",
         capabilityLevel: "L2",
         requiredScopes: ["blog:write"],
         idempotent: false,
@@ -296,6 +311,49 @@ describe("Blog MCP HTTP adapter", () => {
     });
   });
 
+  it("forwards publishFrom, publishTo, sort and order search params", async () => {
+    await execute("blog.search", {
+      publishFrom: "2026-02-01T00:00:00+08:00",
+      publishTo: "2026-03-01T00:00:00Z",
+      sort: "publishAt",
+      order: "asc",
+    });
+    const url = new URL(requests[0]?.url ?? "", baseUrl);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      keyword: "",
+      q: "",
+      page: "1",
+      pageSize: "20",
+      publishFrom: "2026-02-01T00:00:00+08:00",
+      publishTo: "2026-03-01T00:00:00Z",
+      sort: "publishAt",
+      order: "asc",
+    });
+    expect(url.searchParams.has("since")).toBe(false);
+    expect(url.searchParams.has("until")).toBe(false);
+  });
+
+  it.each(["asc", "desc"])(
+    "rejects order %s without sort before the blog would answer 40000",
+    async (order) => {
+      await expect(execute("blog.search", { order })).rejects.toBeInstanceOf(ZodError);
+      expect(requests).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    ["sort", "createdAt"],
+    ["sort", "desc"],
+    ["order", "up"],
+    ["order", "asc"],
+    ["publishFrom", "yesterday"],
+    ["publishTo", "2026-02-01"],
+    ["publishFrom", "2026-13-45T00:00:00Z"],
+  ])("rejects an invalid blog.search %s before HTTP", async (field, value) => {
+    await expect(execute("blog.search", { [field]: value })).rejects.toBeInstanceOf(ZodError);
+    expect(requests).toHaveLength(0);
+  });
+
   it.each([
     ["blog.categories", "categories"],
     ["blog.tags", "tags"],
@@ -323,19 +381,14 @@ describe("Blog MCP HTTP adapter", () => {
     },
   );
 
-  it.each(slugWrites)("accepts an article slug for %s", async (name, args) => {
+  it.each(slugWrites)("accepts an article slug for %s", async (name, args, method, suffix) => {
     await expect(execute(name, args)).resolves.toEqual(apiData);
-    const received = requests[0];
-    expect(received?.method).toBe(name === "blog.update" ? "PATCH" : "POST");
-    expect(received?.url).toBe(
-      name === "blog.update"
-        ? `/api/v1/mcp/articles/${articleSlug}`
-        : `/api/v1/mcp/articles/${articleSlug}/publish`,
-    );
+    expect(requests[0]?.method).toBe(method);
+    expect(requests[0]?.url).toBe(`/api/v1/mcp/articles${suffix}`);
   });
 
   it.each(slugWrites)(
-    "keeps a slug %s business failure clean until the blog resolves slugs",
+    "maps a slug business failure for %s without leaking details",
     async (name, args) => {
       respond = (response) => {
         response.writeHead(200, { "content-type": "application/json" });
@@ -386,7 +439,86 @@ describe("Blog MCP HTTP adapter", () => {
       "AUTHORIZATION_DENIED",
       403,
     );
+    await expectFailure(
+      tool("blog.unpublish").execute({ id: articleId }, new AbortController().signal),
+      "AUTHORIZATION_DENIED",
+      403,
+    );
     expect(requests).toHaveLength(0);
+  });
+
+  it("unpublishes an article and passes the returned article through", async () => {
+    const unpublishResponse = {
+      code: 0,
+      message: "success",
+      data: {
+        id: 123,
+        slug: articleSlug,
+        status: 0,
+        title: "API article",
+        url: `https://blog.example/post/${articleSlug}`,
+      },
+    };
+    respond = (response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(unpublishResponse));
+    };
+    await expect(execute("blog.unpublish", { id: articleId })).resolves.toEqual(unpublishResponse);
+    expect(requests[0]?.method).toBe("POST");
+    expect(requests[0]?.url).toBe(`/api/v1/mcp/articles/${articleId}/unpublish`);
+    expect(requests[0]?.body).toBe("");
+  });
+
+  it("passes a published article object through", async () => {
+    const published = {
+      code: 0,
+      message: "success",
+      data: {
+        id: 123,
+        slug: articleSlug,
+        status: 1,
+        title: "API article",
+        url: `https://blog.example/post/${articleSlug}`,
+      },
+    };
+    respond = (response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(published));
+    };
+    await expect(execute("blog.publish", { id: articleId })).resolves.toEqual(published);
+    expect(requests[0]?.method).toBe("POST");
+    expect(requests[0]?.url).toBe(`/api/v1/mcp/articles/${articleId}/publish`);
+  });
+
+  it("treats unpublishing an already-draft article as an idempotent success", async () => {
+    const draft = {
+      code: 0,
+      message: "success",
+      data: {
+        id: 123,
+        slug: articleSlug,
+        status: 0,
+        url: `https://blog.example/post/${articleSlug}`,
+      },
+    };
+    respond = (response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(draft));
+    };
+    await expect(execute("blog.unpublish", { id: articleId })).resolves.toEqual(draft);
+    await expect(execute("blog.unpublish", { id: articleSlug })).resolves.toEqual(draft);
+    expect(requests.map(({ method, url }) => ({ method, url }))).toEqual([
+      { method: "POST", url: `/api/v1/mcp/articles/${articleId}/unpublish` },
+      { method: "POST", url: `/api/v1/mcp/articles/${articleSlug}/unpublish` },
+    ]);
+  });
+
+  it("maps an unpublish ownership denial to authorization denied without leaking details", async () => {
+    respond = (response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ code: 40300, message: privateDetails, data: {} }));
+    };
+    await expectFailure(execute("blog.unpublish", { id: articleId }), "AUTHORIZATION_DENIED", 403);
   });
 
   it("turns an ownership denial into authorization denied without leaking details", async () => {
@@ -418,7 +550,7 @@ describe("Blog MCP HTTP adapter", () => {
     },
   );
 
-  it("rejects invalid create/update/publish arguments before HTTP", async () => {
+  it("rejects invalid create/update/publish/unpublish arguments before HTTP", async () => {
     const cases: Array<[string, unknown]> = [
       ["blog.create", { title: "Title", content: "body" }],
       ["blog.create", { title: "", content: "body", categoryId: 1 }],
@@ -426,7 +558,13 @@ describe("Blog MCP HTTP adapter", () => {
       ["blog.update", { id: "bad/slug", title: "Valid" }],
       ["blog.publish", { id: "" }],
       ["blog.publish", { id: articleId, token: "inbound" }],
+      ["blog.unpublish", { id: "bad/slug" }],
+      ["blog.unpublish", { id: "a".repeat(129) }],
       ["blog.search", { sort: "desc" }],
+      ["blog.search", { order: "ascending" }],
+      ["blog.search", { publishFrom: "2026-02-01 00:00:00" }],
+      ["blog.search", { since: "2026-02-01T00:00:00Z" }],
+      ["blog.search", { until: "2026-02-01T00:00:00Z" }],
       ["blog.search", { categorySlug: "tech-insight" }],
       ["blog.search", { categoryId: 0 }],
       ["blog.categories", { page: 1 }],
@@ -434,6 +572,36 @@ describe("Blog MCP HTTP adapter", () => {
     for (const [name, args] of cases) {
       await expect(execute(name, args)).rejects.toBeInstanceOf(ZodError);
     }
+    expect(requests).toHaveLength(0);
+  });
+
+  it("rejects a 129-character slug on create and update before HTTP", async () => {
+    const tooLong = "a".repeat(129);
+    await expect(
+      execute("blog.create", { title: "Title", content: "Content", categoryId: 1, slug: tooLong }),
+    ).rejects.toBeInstanceOf(ZodError);
+    await expect(execute("blog.update", { id: articleId, slug: tooLong })).rejects.toBeInstanceOf(
+      ZodError,
+    );
+    expect(requests).toHaveLength(0);
+
+    const longestReadable = "a".repeat(128);
+    await execute("blog.create", {
+      title: "Title",
+      content: "Content",
+      categoryId: 1,
+      slug: longestReadable,
+    });
+    expect(JSON.parse(requests[0]?.body ?? "null")).toMatchObject({ slug: longestReadable });
+  });
+
+  it("rejects status 2 on update before the blog can answer 40000", async () => {
+    await expect(execute("blog.update", { id: articleId, status: 2 })).rejects.toBeInstanceOf(
+      ZodError,
+    );
+    await expect(execute("blog.update", { id: articleId, status: 1.5 })).rejects.toBeInstanceOf(
+      ZodError,
+    );
     expect(requests).toHaveLength(0);
   });
 

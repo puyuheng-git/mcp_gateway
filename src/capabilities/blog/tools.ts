@@ -21,7 +21,8 @@ const restContract = [
   "articlesPath defaults to /api/v1/mcp/articles.",
   "Routes append a collection path to baseUrl's existing pathname.",
   "blog.categories and blog.tags use the sibling paths of articlesPath, replacing its last segment with categories or tags.",
-  "blog.search maps q to keyword and forwards optional categoryId and tagId filters.",
+  "blog.search maps q to keyword and forwards optional categoryId, tagId, publishFrom, publishTo, sort and order filters.",
+  "Article responses carry the article fields plus a url field built by the blog service.",
   "requireAuth defaults to true; only BLOG_API_TOKEN (MCP service token) is sent as Bearer.",
   "HTTP 200 responses with envelope code != 0 are treated as tool failures.",
   "Redirects and automatic retries are disabled.",
@@ -34,6 +35,10 @@ const articleRef = z
   .max(128)
   .regex(identifierPattern)
   .describe("Article id (digits) or slug: 1-128 ASCII letters, digits, underscores or hyphens.");
+
+const rfc3339 = z.iso
+  .datetime({ offset: true })
+  .describe("RFC3339 timestamp with an explicit offset, for example 2026-02-01T00:00:00+08:00.");
 
 const categoryId = z.number().int().positive().describe("Blog category id.");
 const categorySlug = z
@@ -249,13 +254,27 @@ const optionalCategoryId = z
   .optional()
   .describe("Filter by blog category id.");
 const optionalTagId = z.number().int().positive().optional().describe("Filter by blog tag id.");
+const optionalPublishFrom = rfc3339
+  .optional()
+  .describe("Only articles published at or after this time.");
+const optionalPublishTo = rfc3339
+  .optional()
+  .describe("Only articles published at or before this time.");
+const optionalSort = z
+  .enum(["publishAt", "viewCount"])
+  .optional()
+  .describe("Sort by publish time or view count; omit for the blog default order.");
+const optionalOrder = z
+  .enum(["asc", "desc"])
+  .optional()
+  .describe("Sort direction; omit so the blog default (desc) applies.");
 
 export function createBlogTools(options: BlogOptions): CapabilityTool[] {
   const config = { ...options };
   return [
     defineTool({
       name: "blog.search",
-      description: `Search articles with GET articlesPath?keyword=...&page=...&pageSize=...&categoryId=...&tagId=.... ${restContract}`,
+      description: `Search articles with GET articlesPath?keyword=...&page=...&pageSize=...&categoryId=...&tagId=...&publishFrom=...&publishTo=...&sort=...&order=.... ${restContract}`,
       inputSchema: z
         .object({
           q: z
@@ -268,11 +287,22 @@ export function createBlogTools(options: BlogOptions): CapabilityTool[] {
           pageSize: z.number().int().min(1).max(100).default(20),
           categoryId: optionalCategoryId,
           tagId: optionalTagId,
+          publishFrom: optionalPublishFrom,
+          publishTo: optionalPublishTo,
+          sort: optionalSort,
+          order: optionalOrder,
         })
-        .strict(),
+        .strict()
+        .refine(
+          ({ sort, order }) => order === undefined || sort !== undefined,
+          "order requires sort; the blog rejects order without sort",
+        ),
       capabilityLevel: "L0",
       requiredScopes: ["blog:read"],
-      execute: ({ q, page, pageSize, categoryId, tagId }, signal) =>
+      execute: (
+        { q, page, pageSize, categoryId, tagId, publishFrom, publishTo, sort, order },
+        signal,
+      ) =>
         requestApi(
           config,
           {
@@ -284,6 +314,10 @@ export function createBlogTools(options: BlogOptions): CapabilityTool[] {
               pageSize: String(pageSize),
               categoryId: categoryId === undefined ? undefined : String(categoryId),
               tagId: tagId === undefined ? undefined : String(tagId),
+              publishFrom,
+              publishTo,
+              sort,
+              order,
             }),
           },
           signal,
@@ -326,7 +360,7 @@ export function createBlogTools(options: BlogOptions): CapabilityTool[] {
             .min(1)
             .max(1_000_000)
             .refine((value) => value.trim().length > 0, "Content must not be blank"),
-          slug: z.string().min(1).max(200).regex(identifierPattern).optional(),
+          slug: z.string().min(1).max(128).regex(identifierPattern).optional(),
           summary: z.string().max(500).optional(),
           cover: z.string().max(255).optional(),
           categoryId: categoryId.optional(),
@@ -360,7 +394,7 @@ export function createBlogTools(options: BlogOptions): CapabilityTool[] {
             .max(1_000_000)
             .refine((value) => value.trim().length > 0, "Content must not be blank")
             .optional(),
-          slug: z.string().min(1).max(200).regex(identifierPattern).optional(),
+          slug: z.string().min(1).max(128).regex(identifierPattern).optional(),
           summary: z.string().max(500).optional(),
           cover: z.string().max(255).optional(),
           categoryId: categoryId.optional(),
@@ -388,7 +422,7 @@ export function createBlogTools(options: BlogOptions): CapabilityTool[] {
     }),
     defineTool({
       name: "blog.publish",
-      description: `Publish an article with POST articlesPath/:idOrSlug/publish. ${restContract}`,
+      description: `Publish an article with POST articlesPath/:idOrSlug/publish and return the article object. ${restContract}`,
       inputSchema: z.object({ id: articleRef }).strict(),
       capabilityLevel: "L2",
       requiredScopes: ["blog:write"],
@@ -396,6 +430,17 @@ export function createBlogTools(options: BlogOptions): CapabilityTool[] {
       sideEffects: ["Publishes an article via the Blog MCP API"],
       execute: ({ id }, signal) =>
         requestApi(config, { method: "POST", suffix: `/${id}/publish`, write: true }, signal),
+    }),
+    defineTool({
+      name: "blog.unpublish",
+      description: `Unpublish an article with POST articlesPath/:idOrSlug/unpublish and return the article object. Unpublishing an already-draft article still succeeds. ${restContract}`,
+      inputSchema: z.object({ id: articleRef }).strict(),
+      capabilityLevel: "L2",
+      requiredScopes: ["blog:write"],
+      idempotent: false,
+      sideEffects: ["Unpublishes an article via the Blog MCP API"],
+      execute: ({ id }, signal) =>
+        requestApi(config, { method: "POST", suffix: `/${id}/unpublish`, write: true }, signal),
     }),
   ];
 }
