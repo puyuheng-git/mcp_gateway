@@ -13,6 +13,31 @@ export type ErrorCode =
   | "INVALID_SESSION"
   | "AUDIT_UNAVAILABLE";
 
+/**
+ * Canonical HTTP status for each gateway error code. These mirror the statuses
+ * used by existing call sites, so a code keeps one meaning whether it is raised
+ * inside the gateway or adopted from a capability tool result.
+ */
+const statusByCode: Record<ErrorCode, number> = {
+  AUTHENTICATION_FAILED: 401,
+  AUTHORIZATION_DENIED: 403,
+  POLICY_DENIED: 403,
+  NOT_FOUND: 404,
+  TOOL_NOT_FOUND: 404,
+  MCP_SERVER_UNAVAILABLE: 503,
+  TOOL_EXECUTION_FAILED: 502,
+  TIMEOUT: 504,
+  RATE_LIMITED: 429,
+  APPROVAL_REQUIRED: 403,
+  INVALID_ARGUMENT: 400,
+  INVALID_SESSION: 400,
+  AUDIT_UNAVAILABLE: 503,
+};
+
+export function statusForCode(code: ErrorCode): number {
+  return statusByCode[code];
+}
+
 export class GatewayError extends Error {
   constructor(
     readonly code: ErrorCode,

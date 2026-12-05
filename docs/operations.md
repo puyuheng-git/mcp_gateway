@@ -123,6 +123,8 @@ Nginx 的日志只记录方法、路径、状态、流量与耗时，不记录 A
 | `INVALID_SESSION` | 旧协议会话过期、服务重启或跨身份复用；重新 initialize |
 | HTTP 429 / `RATE_LIMITED` | 旧协议会话总数/单身份配额耗尽；关闭闲置会话或等待 TTL |
 
+能力工具（capability）返回的结构化错误码会穿过 Gateway 到达客户端：`NOT_FOUND`（404）、`INVALID_ARGUMENT`（400）、`AUTHORIZATION_DENIED`（403）、`RATE_LIMITED`（429）保留原错误码，message 由 Gateway 重新生成为通用文案，上游的 message 不会出现在客户端。其余上游失败——包括 `MCP_SERVER_UNAVAILABLE`、`POLICY_DENIED`、`APPROVAL_REQUIRED`、`AUTHENTICATION_FAILED`、未知错误码以及缺失或畸形的 `gateway/error` 负载——仍统一收敛为 `TOOL_EXECUTION_FAILED` / 502，排查时按 requestId 回到能力服务日志。
+
 基础工具审计写入 JSONL，每次成功调用有 start/finish；拒绝、参数失败等可能只有 finish。使用 requestId 关联记录，不通过相邻行猜测请求。HTTP 认证前拒绝记录为 anonymous，认证后的解析/会话错误保留已认证身份。
 
 审计文件不是防篡改账本，v1 不提供自动归档、远程审计仓库或事务性 exactly-once。请监控存储容量、限制文件权限并在外部配置轮转和备份。单进程 JSONL 与内存会话也不等于分布式审计/会话架构。
