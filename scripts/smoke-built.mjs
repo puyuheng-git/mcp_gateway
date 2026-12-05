@@ -59,10 +59,10 @@ try {
   const checks = [];
   for (const legacy of [false, true]) {
     for (const [role, expected] of [
-      ["viewer", 13],
-      ["developer", 17],
-      ["operator", 20],
-      ["admin", 20],
+      ["viewer", 14],
+      ["developer", 18],
+      ["operator", 21],
+      ["admin", 21],
     ]) {
       const client = new Client(
         { name: "built-smoke", version: "1.0.0" },

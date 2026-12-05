@@ -33,7 +33,7 @@ pnpm build
 pnpm smoke
 ```
 
-默认使用 viewer Token，列出当前授权的工具并调用 `server.info`。完整配置下 viewer 可发现 13 个只读工具；operator/admin 可发现全部 20 个工具。工具可以被发现不代表外部业务系统已配置：未配置的仓库、容器、GitHub 或博客调用会安全失败。
+默认使用 viewer Token，列出当前授权的工具并调用 `server.info`。完整配置下 viewer 可发现 14 个只读工具；operator/admin 可发现全部 21 个工具。工具可以被发现不代表外部业务系统已配置：未配置的仓库、容器、GitHub 或博客调用会安全失败。
 
 开发模式使用 `pnpm dev`、`pnpm mcp:dev`、`pnpm mcp:blog`、`pnpm mcp:infra`。每个进程仍需独立终端；以 `Ctrl+C` 退出。
 
@@ -81,6 +81,7 @@ pnpm smoke
 | `blog.get` | `id` | L0 | `blog:read` |
 | `blog.categories` | `{}`；由文章路径推导 `/categories` | L0 | `blog:read` |
 | `blog.tags` | `{}`；由文章路径推导 `/tags` | L0 | `blog:read` |
+| `blog.viewer` | `{}`；返回调用者 id、moderate 与列表可见性镜头，无上游请求 | L0 | `blog:read` |
 | `blog.create` | `title`, `content`, `slug?`, `tags?` | L1 | `blog:write` |
 | `blog.update` | `id`（id 或 slug），以及至少一个 `title/content/slug/tags` | L1 | `blog:write` |
 | `blog.publish` | `id`（id 或 slug），返回文章对象 | L2 | `blog:write` |
@@ -100,7 +101,9 @@ pnpm smoke
 
 `blog.search` 的 `publishFrom` / `publishTo` 只接受带时区偏移的 RFC3339，并在请求博客前拒绝非法格式；`sort` 取 `publishAt` / `viewCount`，`order` 取 `asc` / `desc`，省略时用博客默认值；只传 `order` 不传 `sort` 会在请求前被拒绝。Gateway 转发 `publishFrom` / `publishTo` / `sort` / `order`，不发送 `since` / `until` 别名。
 
-`blog.categories` 与 `blog.tags` 原样透传上游 JSON；刚 seed 的标签 `articleCount` 可能为 `0`，Gateway 与调用方都不应以它过滤或排序。
+`blog.categories` 与 `blog.tags` 原样透传上游 JSON；刚 seed 的标签 `articleCount` 可能为 `0`，Gateway 与调用方都不应以它过滤或排序。`blog.categories` 不按 `status` 过滤，需要只读可见分类时调用方自行筛 `status === 1`。
+
+`blog.search` 的 `total` 是身份相关的：`blog:moderate` 看到全部状态，普通调用者只看到已发布文章加自己的草稿。需要知道当前镜头时先调用 `blog.viewer`，它不访问博客，只返回 `actor`、`moderate` 与 `articleVisibility`（`all-statuses` / `published-and-own` / `published-only`）。
 
 `policy.allowProduction` 默认 `false`，admin 也不能执行 L3。v1 不提供生产部署工具或审批流程，不应仅为绕过策略开启此开关。
 
